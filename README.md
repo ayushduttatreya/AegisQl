@@ -1,4 +1,4 @@
-# AegisQL (Avengers Protocol)
+# AegisQL - AI Data Analyst
 
 A production-grade Trustworthy AI Data Analyst that converts natural language into validated SQL queries, executes them safely against a read-only database, verifies results for consistency, and generates confidence-scored analytical insights.
 
