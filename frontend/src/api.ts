@@ -1,8 +1,8 @@
-import type { QueryResponse, SchemaResponse, HealthResponse } from "./types";
+import type { RoutedQueryResponse, SchemaResponse, HealthResponse } from "./types";
 
 const API_BASE = "http://localhost:8000/api";
 
-export async function submitQuery(query: string, sessionId?: string | null): Promise<QueryResponse> {
+export async function submitQuery(query: string, sessionId?: string | null): Promise<RoutedQueryResponse> {
   const body: { query: string; session_id?: string | null } = { query };
   if (sessionId) {
     body.session_id = sessionId;

@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Shield, Server } from 'lucide-react';
 import { submitQuery, checkHealth } from './api';
-import type { QueryResponse, HealthResponse } from './types';
+import type { RoutedQueryResponse, HealthResponse } from './types';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { QueryInput } from './components/QueryInput';
@@ -20,7 +20,7 @@ import { Badge } from "@/components/ui/badge";
 const SESSION_KEY = "aegisql_session_id";
 
 function App() {
-  const [response, setResponse] = useState<QueryResponse | null>(null);
+  const [response, setResponse] = useState<RoutedQueryResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [healthData, setHealthData] = useState<HealthResponse | null>(null);
   const [sessionId, setSessionId] = useState<string>(() => {
@@ -49,24 +49,28 @@ function App() {
     try {
       const res = await submitQuery(query, sessionId || null);
       setResponse(res);
-      if (res.session_id) {
-        setSessionId(res.session_id);
+      if (res.type === "data" && res.data?.session_id) {
+        setSessionId(res.data.session_id);
       }
     } catch (err: any) {
       setResponse({
-        query: query,
-        generated_sql: "",
-        validated_sql: "",
-        result: { columns: [], rows: [], row_count: 0 },
-        insight: "",
-        confidence_score: 0,
-        confidence_reason: "",
-        warnings: [],
-        logs: [],
-        is_error: true,
-        error_message: err.message || "Failed to connect to backend",
-        session_id: sessionId,
-        session_history: [],
+        type: "data",
+        message: err.message || "Failed to connect to backend",
+        data: {
+          query: query,
+          generated_sql: "",
+          validated_sql: "",
+          result: { columns: [], rows: [], row_count: 0 },
+          insight: "",
+          confidence_score: 0,
+          confidence_reason: "",
+          warnings: [],
+          logs: [],
+          is_error: true,
+          error_message: err.message || "Failed to connect to backend",
+          session_id: sessionId,
+          session_history: [],
+        }
       });
     } finally {
       setIsLoading(false);
@@ -131,7 +135,7 @@ function App() {
           <aside className="w-full lg:w-72 shrink-0 flex flex-col gap-4">
             <SessionPanel
               sessionId={sessionId}
-              history={response?.session_history || []}
+              history={response?.type === "data" && response.data?.session_history ? response.data.session_history : []}
               onNewSession={handleNewSession}
               redisConnected={redisConnected}
             />
@@ -152,7 +156,34 @@ function App() {
             )}
 
             {/* Analysis UI */}
-            {(response || isLoading) && (
+            {isLoading && (
+               <div className="flex-1 flex items-center justify-center text-muted-foreground p-8 text-sm">
+                 Loading analysis...
+               </div>
+            )}
+
+            {response && !isLoading && response.type === "casual" && (
+              <div className="flex-1 rounded-lg border border-border flex flex-col items-center justify-center p-8 bg-card shadow-sm text-center">
+                <Shield className="w-12 h-12 text-primary mb-4" />
+                <h2 className="text-xl font-semibold mb-2 text-foreground">Hello there!</h2>
+                <p className="text-muted-foreground max-w-lg">{response.message}</p>
+              </div>
+            )}
+
+            {response && !isLoading && response.type === "meta" && (
+              <div className="flex-1 rounded-lg border border-border flex flex-col p-8 bg-card shadow-sm">
+                <Shield className="w-8 h-8 text-primary mb-4" />
+                <h2 className="text-xl font-semibold mb-2 text-foreground">Database Schema</h2>
+                <p className="text-muted-foreground mb-6">{response.message}</p>
+                <div className="flex flex-wrap gap-2">
+                  {response.data?.tables?.map((table: string) => (
+                    <Badge key={table} variant="secondary" className="px-3 py-1 font-mono text-sm shadow-sm">{table}</Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {response && !isLoading && response.type === "data" && (
               <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 flex-1 min-h-0">
                 
                 {/* Left massive section with Tabs */}
@@ -169,27 +200,27 @@ function App() {
 
                     <div className="flex-1 min-h-0 overflow-hidden relative">
                       <TabsContent value="results" className="absolute inset-0 mt-0 data-[state=active]:flex flex-col">
-                        <ResultsTable data={response?.result || null} isLoading={isLoading} />
+                        <ResultsTable data={response.data?.result || null} isLoading={isLoading} />
                       </TabsContent>
                       
                       <TabsContent value="sql" className="absolute inset-0 mt-0 p-4 data-[state=active]:flex flex-col overflow-y-auto custom-scrollbar">
                         <SQLPanel 
-                          generatedSql={response?.generated_sql || ""} 
-                          validatedSql={response?.validated_sql || ""} 
+                          generatedSql={response.data?.generated_sql || ""} 
+                          validatedSql={response.data?.validated_sql || ""} 
                           isLoading={isLoading}
                         />
                       </TabsContent>
 
                       <TabsContent value="validation" className="absolute inset-0 mt-0 p-4 data-[state=active]:block overflow-y-auto custom-scrollbar">
                         <ValidationStatus 
-                          logs={response?.logs || []} 
-                          isError={response?.is_error || false}
+                          logs={response.data?.logs || []} 
+                          isError={response.data?.is_error || false}
                           isLoading={isLoading}
                         />
                       </TabsContent>
 
                       <TabsContent value="logs" className="absolute inset-0 mt-0 p-4 data-[state=active]:block overflow-y-auto custom-scrollbar">
-                        <PipelineLog logs={response?.logs || []} isLoading={isLoading} />
+                        <PipelineLog logs={response.data?.logs || []} isLoading={isLoading} />
                       </TabsContent>
                     </div>
                   </Tabs>
@@ -197,22 +228,22 @@ function App() {
 
                 {/* Right fixed-width section */}
                 <div className="flex flex-col gap-6 overflow-y-auto custom-scrollbar pb-6 pr-1">
-                  {response?.is_error || (response?.warnings && response.warnings.length > 0) ? (
+                  {response.data?.is_error || (response.data?.warnings && response.data.warnings.length > 0) ? (
                     <WarningsBanner 
-                      warnings={response?.warnings || []} 
-                      isError={response?.is_error || false} 
-                      errorMessage={response?.error_message || ""} 
+                      warnings={response.data?.warnings || []} 
+                      isError={response.data?.is_error || false} 
+                      errorMessage={response.data?.error_message || ""} 
                     />
                   ) : null}
 
                   <ConfidenceScore 
-                    score={response?.confidence_score || 0} 
-                    reasoning={response?.confidence_reason || ""} 
+                    score={response.data?.confidence_score || 0} 
+                    reasoning={response.data?.confidence_reason || ""} 
                     isLoading={isLoading}
                   />
 
                   <InsightsPanel 
-                    insight={response?.insight || ""} 
+                    insight={response.data?.insight || ""} 
                     isLoading={isLoading}
                   />
                 </div>

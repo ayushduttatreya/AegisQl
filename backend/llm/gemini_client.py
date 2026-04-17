@@ -1,11 +1,12 @@
 """
-Gemini LLM Client — Google Generative AI provider implementation.
+Gemini LLM Client — Google GenAI provider implementation.
 """
 
 import re
 import logging
 
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 
 from backend.llm.base import BaseLLMClient, LLMError
 
@@ -33,25 +34,17 @@ def _clean_llm_output(text: str) -> str:
 
 
 class GeminiClient(BaseLLMClient):
-    """Google Gemini API client using the google-generativeai SDK."""
+    """Google Gemini API client using the new google.genai SDK."""
 
     def __init__(self, api_key: str, model: str = "gemini-2.0-flash") -> None:
-        genai.configure(api_key=api_key)
-        self._model = genai.GenerativeModel(
-            model_name=model,
-            generation_config=genai.GenerationConfig(
-                temperature=0.0,
-                max_output_tokens=2048,
-            ),
-        )
+        self.client = genai.Client(api_key=api_key)
         self._model_name = model
-        logger.info("GeminiClient initialized with model=%s", model)
+        logger.info("GeminiClient initialized with new GenAI SDK model=%s", model)
 
     def generate(self, system_prompt: str, user_prompt: str) -> str:
         """Generate a response via Google Gemini.
 
-        Concatenates system and user prompts (Gemini does not support a
-        separate system role in all configurations), then cleans the output.
+        Concatenates system and user prompts and cleans the output.
 
         Raises:
             LLMError: On empty response, API failure, or unexpected error.
@@ -59,7 +52,14 @@ class GeminiClient(BaseLLMClient):
         full_prompt = f"{system_prompt}\n\n---\n\n{user_prompt}"
 
         try:
-            response = self._model.generate_content(full_prompt)
+            response = self.client.models.generate_content(
+                model=self._model_name,
+                contents=full_prompt,
+                config=types.GenerateContentConfig(
+                    temperature=0.0,
+                    max_output_tokens=2048,
+                ),
+            )
 
             if not response or not response.text:
                 raise LLMError("Gemini returned an empty response")

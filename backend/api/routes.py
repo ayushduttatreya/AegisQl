@@ -12,6 +12,8 @@ from backend.schema.extractor import extract_schema, schema_to_prompt_text
 from backend.llm.factory import get_llm_client
 from backend.graph.state_machine import StateMachine
 from backend.memory.manager import MemoryManager
+from backend.intent.classifier import classify_intent
+from backend.intent.handlers import handle_casual, handle_meta
 
 logger = logging.getLogger("aegisql.api")
 
@@ -95,6 +97,12 @@ class QueryResponse(BaseModel):
     session_history: list[SessionHistoryEntry]
 
 
+class RoutedQueryResponse(BaseModel):
+    type: str
+    message: str
+    data: dict | QueryResponse | None = None
+
+
 class SchemaColumnResponse(BaseModel):
     name: str
     dtype: str
@@ -133,12 +141,21 @@ class SessionResponse(BaseModel):
 
 # ── Endpoints ─────────────────────────────────────────────────────────
 
-@router.post("/query", response_model=QueryResponse)
+@router.post("/query", response_model=RoutedQueryResponse)
 async def process_query(request: QueryRequest):
     """Process a natural language query through the full AegisQL pipeline."""
     logger.info("Received query: %s", request.query[:100])
 
     try:
+        intent = classify_intent(request.query)
+
+        if intent == "casual":
+            return handle_casual(request.query)
+
+        if intent == "meta":
+            return handle_meta(request.query)
+
+        # else -> data (flow below)
         machine = _get_machine()
         memory = _get_memory()
 
@@ -207,7 +224,7 @@ async def process_query(request: QueryRequest):
             for entry in ctx.logs
         ]
 
-        return QueryResponse(
+        query_res = QueryResponse(
             query=ctx.user_query,
             generated_sql=ctx.generated_sql,
             validated_sql=ctx.validated_sql,
@@ -221,6 +238,12 @@ async def process_query(request: QueryRequest):
             error_message=ctx.error_message,
             session_id=session_id,
             session_history=session_history,
+        )
+
+        return RoutedQueryResponse(
+            type="data",
+            message="Query processed successfully." if not ctx.is_error else "Pipeline execution failed.",
+            data=query_res
         )
 
     except Exception as e:

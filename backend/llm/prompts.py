@@ -25,6 +25,7 @@ CRITICAL OUTPUT FORMAT RULES:
 - Do NOT wrap the query in code fences, backticks, or markdown.
 - Do NOT include ```sql or ``` markers.
 - Do NOT include any explanation, commentary, or text before or after the query.
+- Do NOT include comments in the SQL.
 - Your entire response must be executable SQL and nothing else.
 
 QUERY CONSTRUCTION RULES:
@@ -49,6 +50,7 @@ CRITICAL OUTPUT FORMAT RULES:
 - Do NOT wrap the query in code fences, backticks, or markdown.
 - Do NOT include ```sql or ``` markers.
 - Do NOT include any explanation, commentary, or text before or after the query.
+- Do NOT include comments in the SQL.
 - Your entire response must be executable SQL and nothing else.
 
 QUERY CORRECTION RULES:

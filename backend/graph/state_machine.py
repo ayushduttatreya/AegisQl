@@ -224,6 +224,15 @@ class StateMachine:
             )
             ctx.log(f"Validation failed: {result.errors}")
 
+            if not ctx.schema_aligned:
+                ctx.is_error = True
+                ctx.error_message = (
+                    "Schema mismatch detected: The referenced tables or columns do not exist. "
+                    f"Errors: {'; '.join(result.errors)}"
+                )
+                ctx.log("Validation failed without retry due to schema mismatch.")
+                return PipelineState.FINAL_RESPONSE
+
             if ctx.validation_retries < ctx.max_retries:
                 return PipelineState.FIX_SQL
             else:

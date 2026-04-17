@@ -40,6 +40,12 @@ export interface QueryResponse {
   session_history: SessionHistoryEntry[];
 }
 
+export interface RoutedQueryResponse {
+  type: "casual" | "meta" | "data";
+  message: string;
+  data?: any; // QueryResponse if type==="data", { tables: string[] } if type==="meta", empty if "casual"
+}
+
 export interface SchemaColumn {
   name: string;
   dtype: string;

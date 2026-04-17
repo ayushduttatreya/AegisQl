@@ -33,7 +33,20 @@ def get_llm_client() -> BaseLLMClient:
             model=settings.gemini_model,
         )
 
+    elif provider == "openrouter":
+        if not settings.openrouter_api_key:
+            raise ValueError(
+                "OPENROUTER_API_KEY is not set. "
+                "Add it to backend/.env or export it as an environment variable."
+            )
+        from backend.llm.openrouter_client import OpenRouterClient
+
+        return OpenRouterClient(
+            api_key=settings.openrouter_api_key,
+            model=settings.llm_model,
+        )
+
     raise ValueError(
         f"Unsupported LLM provider: '{provider}'. "
-        f"Supported providers: gemini"
+        f"Supported providers: gemini, openrouter"
     )

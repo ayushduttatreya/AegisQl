@@ -13,6 +13,9 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     gemini_model: str = "gemini-2.0-flash"
 
+    openrouter_api_key: str = ""
+    llm_model: str = "openrouter/auto"
+
     # Database
     database_path: str = str(Path(__file__).parent / "aegisql.db")
 
