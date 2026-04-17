@@ -1,31 +1,45 @@
 import { useState, useEffect, useCallback } from 'react';
 import { Shield, Server } from 'lucide-react';
 import { submitQuery, checkHealth } from './api';
-import type { RoutedQueryResponse, HealthResponse } from './types';
+import type { HealthResponse } from './types';
 
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { QueryInput } from './components/QueryInput';
-import { WarningsBanner } from './components/WarningsBanner';
 import { SQLPanel } from './components/SQLPanel';
-import { ValidationStatus } from './components/ValidationStatus';
 import { ResultsTable } from './components/ResultsTable';
-import { InsightsPanel } from './components/InsightsPanel';
-import { ConfidenceScore } from './components/ConfidenceScore';
 import { PipelineLog } from './components/PipelineLog';
 import { SessionPanel } from './components/SessionPanel';
 
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
+import { AlertCircle, Terminal, Bot } from 'lucide-react';
+
+import type { ChatMessage } from './types';
 
 const SESSION_KEY = "aegisql_session_id";
 
 function App() {
-  const [response, setResponse] = useState<RoutedQueryResponse | null>(null);
+  const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadingText, setLoadingText] = useState("Generating SQL...");
   const [healthData, setHealthData] = useState<HealthResponse | null>(null);
   const [sessionId, setSessionId] = useState<string>(() => {
     return localStorage.getItem(SESSION_KEY) || "";
   });
+
+  // Cycle loading text visually because we lack SSE real-time streaming
+  useEffect(() => {
+    if (!isLoading) return;
+    const texts = ["Generating SQL...", "Validating query...", "Executing...", "Analyzing results..."];
+    let i = 0;
+    const interval = setInterval(() => {
+      i = (i + 1) % texts.length;
+      setLoadingText(texts[i]);
+    }, 1500);
+    return () => clearInterval(interval);
+  }, [isLoading]);
 
   useEffect(() => {
     if (sessionId) {
@@ -45,33 +59,34 @@ function App() {
   }, []);
 
   const handleQuery = async (query: string) => {
+    if (!query.trim()) return;
+
+    const userMsgId = Date.now().toString();
+    const aiMsgId = (Date.now() + 1).toString();
+
+    setMessages(prev => [
+      ...prev,
+      { id: userMsgId, role: "user", text: query, status: "done" },
+      { id: aiMsgId, role: "ai", text: "", status: "loading" }
+    ]);
+    
     setIsLoading(true);
+    setLoadingText("Generating SQL...");
+
     try {
       const res = await submitQuery(query, sessionId || null);
-      setResponse(res);
+      
+      setMessages(prev => prev.map(msg => 
+        msg.id === aiMsgId ? { ...msg, status: "done", text: res.message, responsePayload: res } : msg
+      ));
+
       if (res.type === "data" && res.data?.session_id) {
         setSessionId(res.data.session_id);
       }
     } catch (err: any) {
-      setResponse({
-        type: "data",
-        message: err.message || "Failed to connect to backend",
-        data: {
-          query: query,
-          generated_sql: "",
-          validated_sql: "",
-          result: { columns: [], rows: [], row_count: 0 },
-          insight: "",
-          confidence_score: 0,
-          confidence_reason: "",
-          warnings: [],
-          logs: [],
-          is_error: true,
-          error_message: err.message || "Failed to connect to backend",
-          session_id: sessionId,
-          session_history: [],
-        }
-      });
+      setMessages(prev => prev.map(msg => 
+        msg.id === aiMsgId ? { ...msg, status: "error", text: err.message || "Failed to process query." } : msg
+      ));
     } finally {
       setIsLoading(false);
     }
@@ -79,7 +94,7 @@ function App() {
 
   const handleNewSession = useCallback(() => {
     setSessionId("");
-    setResponse(null);
+    setMessages([]);
     localStorage.removeItem(SESSION_KEY);
   }, []);
 
@@ -135,121 +150,167 @@ function App() {
           <aside className="w-full lg:w-72 shrink-0 flex flex-col gap-4">
             <SessionPanel
               sessionId={sessionId}
-              history={response?.type === "data" && response.data?.session_history ? response.data.session_history : []}
+              history={messages.length > 0 && messages[messages.length-1].responsePayload?.type === "data" 
+                ? messages[messages.length-1].responsePayload!.data?.session_history || []
+                : []}
               onNewSession={handleNewSession}
               redisConnected={redisConnected}
             />
           </aside>
 
           {/* Main Area */}
-          <div className="flex-1 min-w-0 flex flex-col gap-4">
-            
-            <QueryInput onSubmit={handleQuery} isLoading={isLoading} />
+          {/* Main Chat Area */}
+          <div className="flex-1 min-w-0 flex flex-col gap-4 relative">
+            <ScrollArea className="flex-1 p-4 rounded-xl border bg-card/30">
+              {messages.length === 0 ? (
+                <div className="h-full flex flex-col items-center justify-center text-muted-foreground p-8 text-sm opacity-80">
+                  <Bot className="w-12 h-12 text-muted mb-4" />
+                  <p className="text-base font-medium text-foreground">AegisQL Chat Assistant</p>
+                  <p className="mt-1">I can query your databases, retrieve schema, or help answer questions.</p>
+                  <p className="text-xs mt-2 opacity-60">Try: "Top 5 customers" or "What tables exist?"</p>
+                </div>
+              ) : (
+                <div className="flex flex-col gap-6">
+                  {messages.map(msg => (
+                    <div key={msg.id} className={`flex flex-col max-w-[85%] ${msg.role === "user" ? "self-end items-end" : "self-start items-start"}`}>
+                      {msg.role === "user" ? (
+                        <div className="bg-primary text-primary-foreground px-4 py-3 rounded-2xl rounded-tr-sm shadow-sm inline-block">
+                          {msg.text}
+                        </div>
+                      ) : (
+                        <div className="flex flex-col gap-3 w-full bg-card border px-5 py-4 rounded-2xl rounded-tl-sm shadow-sm relative">
+                          <Bot className="absolute -left-3 -top-3 w-6 h-6 p-1 bg-background border rounded-full text-primary" />
+                          
+                          {/* Casual / Loading state rendering */}
+                          {msg.status === "loading" && (
+                            <div className="flex items-center gap-3 text-muted-foreground pt-1">
+                              <span className="relative flex h-2.5 w-2.5">
+                                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-primary opacity-75"></span>
+                                <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-primary"></span>
+                              </span>
+                              <span className="text-sm font-medium animate-pulse">{loadingText}</span>
+                            </div>
+                          )}
 
-            {/* If NO response yet and NOT loading, show an empty state placeholder */}
-            {!response && !isLoading && (
-              <div className="flex-1 rounded-lg border border-dashed border-border flex flex-col items-center justify-center text-muted-foreground p-8 text-sm">
-                <Shield className="w-10 h-10 text-muted mb-4" />
-                <p>Welcome to AegisQL. Type a natural language analytical query above to begin.</p>
-                <p className="text-xs mt-2 opacity-60">Example: "What are the top 5 customers by spending?"</p>
-              </div>
-            )}
+                          {msg.status === "error" && (
+                            <div className="flex items-center gap-2 text-destructive">
+                              <AlertCircle className="w-4 h-4" />
+                              <span className="text-sm font-medium">{msg.text}</span>
+                            </div>
+                          )}
 
-            {/* Analysis UI */}
-            {isLoading && (
-               <div className="flex-1 flex items-center justify-center text-muted-foreground p-8 text-sm">
-                 Loading analysis...
-               </div>
-            )}
+                          {msg.status === "done" && msg.responsePayload?.type === "casual" && (
+                            <div className="text-sm text-foreground/90 whitespace-pre-wrap leading-relaxed">
+                              {msg.text}
+                            </div>
+                          )}
 
-            {response && !isLoading && response.type === "casual" && (
-              <div className="flex-1 rounded-lg border border-border flex flex-col items-center justify-center p-8 bg-card shadow-sm text-center">
-                <Shield className="w-12 h-12 text-primary mb-4" />
-                <h2 className="text-xl font-semibold mb-2 text-foreground">Hello there!</h2>
-                <p className="text-muted-foreground max-w-lg">{response.message}</p>
-              </div>
-            )}
+                          {/* Meta rendering */}
+                          {msg.status === "done" && msg.responsePayload?.type === "meta" && (
+                            <div className="flex flex-col gap-3 w-full">
+                              <p className="text-sm text-muted-foreground">{msg.text}</p>
+                              <div className="flex flex-wrap gap-2">
+                                {msg.responsePayload.data?.tables?.map((table: string) => (
+                                  <Badge key={table} variant="secondary" className="px-3 py-1 font-mono text-xs shadow-sm">{table}</Badge>
+                                ))}
+                              </div>
+                            </div>
+                          )}
 
-            {response && !isLoading && response.type === "meta" && (
-              <div className="flex-1 rounded-lg border border-border flex flex-col p-8 bg-card shadow-sm">
-                <Shield className="w-8 h-8 text-primary mb-4" />
-                <h2 className="text-xl font-semibold mb-2 text-foreground">Database Schema</h2>
-                <p className="text-muted-foreground mb-6">{response.message}</p>
-                <div className="flex flex-wrap gap-2">
-                  {response.data?.tables?.map((table: string) => (
-                    <Badge key={table} variant="secondary" className="px-3 py-1 font-mono text-sm shadow-sm">{table}</Badge>
+                          {/* Data query rendering */}
+                          {msg.status === "done" && msg.responsePayload?.type === "data" && (
+                            <div className="flex flex-col gap-4 w-full [&>*]:max-w-full">
+                              
+                              {/* Top level insight */}
+                              {msg.responsePayload.data?.is_error ? (
+                                <div className="p-3 bg-destructive/10 border-destrcutive/20 rounded-lg text-sm text-destructive flex items-center gap-2">
+                                  <AlertCircle className="shrink-0 w-4 h-4" />
+                                  <span>{msg.responsePayload.data.error_message}</span>
+                                </div>
+                              ) : (
+                                <p className="text-sm text-foreground/90 font-medium leading-relaxed">
+                                  {msg.responsePayload.data?.insight || "Query completed."}
+                                </p>
+                              )}
+
+                              {/* Results Table (embedded inside the message wrapper) */}
+                              {!msg.responsePayload.data?.is_error && msg.responsePayload.data?.result && (
+                                <div className="border rounded-md overflow-hidden bg-background h-64 shadow-sm">
+                                  <ResultsTable data={msg.responsePayload.data.result} isLoading={false} />
+                                </div>
+                              )}
+
+                              {/* Accordion for Details */}
+                              <Accordion type="single" collapsible className="w-full mt-2">
+                                <AccordionItem value="details" className="border-none">
+                                  <AccordionTrigger className="text-xs hover:no-underline py-2 text-muted-foreground hover:text-foreground">
+                                    <span className="flex items-center gap-2">
+                                      <Terminal className="w-3.5 h-3.5" />
+                                      View Execution Trace & Details
+                                    </span>
+                                  </AccordionTrigger>
+                                  <AccordionContent className="pt-2 pb-0">
+                                    <Tabs defaultValue="trace" className="w-full">
+                                      <TabsList className="h-7 bg-muted/40 p-0.5 gap-1 mb-2">
+                                        <TabsTrigger value="trace" className="text-[10px] px-2.5 h-full data-[state=active]:bg-background shadow-none">Trace</TabsTrigger>
+                                        <TabsTrigger value="sql" className="text-[10px] px-2.5 h-full data-[state=active]:bg-background shadow-none">SQL</TabsTrigger>
+                                        <TabsTrigger value="logs" className="text-[10px] px-2.5 h-full data-[state=active]:bg-background shadow-none">Raw Logs</TabsTrigger>
+                                      </TabsList>
+                                      
+                                      <div className="bg-background rounded-md border min-h-[120px] max-h-64 overflow-y-auto">
+                                        <TabsContent value="trace" className="p-3 mt-0 text-xs font-mono space-y-2">
+                                          {msg.responsePayload.trace?.map((t, idx) => (
+                                            <div key={idx} className="flex items-start gap-2 border-b border-border/50 pb-2 last:border-0 last:pb-0">
+                                              <span className={`px-1.5 py-0.5 rounded-sm text-[9px] uppercase tracking-wider shrink-0 ${
+                                                t.status === 'success' ? 'bg-emerald-500/10 text-emerald-500' :
+                                                t.status === 'failed' ? 'bg-destructive/10 text-destructive' :
+                                                t.status === 'fixed' ? 'bg-amber-500/10 text-amber-500' :
+                                                'bg-muted text-muted-foreground'
+                                              }`}>{t.status}</span>
+                                              <div className="flex flex-col">
+                                                <span className="font-semibold">{t.step}</span>
+                                                {t.message && <span className="text-muted-foreground opacity-80 mt-0.5">{t.message}</span>}
+                                              </div>
+                                            </div>
+                                          ))}
+                                          {(!msg.responsePayload.trace || msg.responsePayload.trace.length === 0) && (
+                                            <span className="text-muted-foreground">No execution trace logs found.</span>
+                                          )}
+                                        </TabsContent>
+                                        
+                                        <TabsContent value="sql" className="p-0 mt-0 h-full">
+                                          <SQLPanel 
+                                            generatedSql={msg.responsePayload.data?.generated_sql || ""} 
+                                            validatedSql={msg.responsePayload.data?.validated_sql || ""} 
+                                            isLoading={false}
+                                          />
+                                        </TabsContent>
+
+                                        <TabsContent value="logs" className="p-2 mt-0">
+                                          <PipelineLog logs={msg.responsePayload.data?.logs || []} isLoading={false} />
+                                        </TabsContent>
+                                      </div>
+                                    </Tabs>
+                                  </AccordionContent>
+                                </AccordionItem>
+                              </Accordion>
+
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   ))}
+                  {/* Invisible element to force scroll to bottom */}
+                  {isLoading && <div className="h-4" />}
                 </div>
-              </div>
-            )}
+              )}
+            </ScrollArea>
 
-            {response && !isLoading && response.type === "data" && (
-              <div className="grid grid-cols-1 xl:grid-cols-3 gap-6 flex-1 min-h-0">
-                
-                {/* Left massive section with Tabs */}
-                <div className="xl:col-span-2 flex flex-col min-h-0 border rounded-lg bg-card text-card-foreground shadow-sm">
-                  <Tabs defaultValue="results" className="flex-1 flex flex-col min-h-0">
-                    <div className="border-b px-2 py-2 flex items-center bg-muted/20">
-                       <TabsList className="h-8 bg-transparent p-0 gap-2">
-                         <TabsTrigger value="results" className="data-[state=active]:bg-background text-xs px-3 shadow-none">Results</TabsTrigger>
-                         <TabsTrigger value="sql" className="data-[state=active]:bg-background text-xs px-3 shadow-none">SQL Details</TabsTrigger>
-                         <TabsTrigger value="validation" className="data-[state=active]:bg-background text-xs px-3 shadow-none">Validation</TabsTrigger>
-                         <TabsTrigger value="logs" className="data-[state=active]:bg-background text-xs px-3 shadow-none">Logs</TabsTrigger>
-                       </TabsList>
-                    </div>
-
-                    <div className="flex-1 min-h-0 overflow-hidden relative">
-                      <TabsContent value="results" className="absolute inset-0 mt-0 data-[state=active]:flex flex-col">
-                        <ResultsTable data={response.data?.result || null} isLoading={isLoading} />
-                      </TabsContent>
-                      
-                      <TabsContent value="sql" className="absolute inset-0 mt-0 p-4 data-[state=active]:flex flex-col overflow-y-auto custom-scrollbar">
-                        <SQLPanel 
-                          generatedSql={response.data?.generated_sql || ""} 
-                          validatedSql={response.data?.validated_sql || ""} 
-                          isLoading={isLoading}
-                        />
-                      </TabsContent>
-
-                      <TabsContent value="validation" className="absolute inset-0 mt-0 p-4 data-[state=active]:block overflow-y-auto custom-scrollbar">
-                        <ValidationStatus 
-                          logs={response.data?.logs || []} 
-                          isError={response.data?.is_error || false}
-                          isLoading={isLoading}
-                        />
-                      </TabsContent>
-
-                      <TabsContent value="logs" className="absolute inset-0 mt-0 p-4 data-[state=active]:block overflow-y-auto custom-scrollbar">
-                        <PipelineLog logs={response.data?.logs || []} isLoading={isLoading} />
-                      </TabsContent>
-                    </div>
-                  </Tabs>
-                </div>
-
-                {/* Right fixed-width section */}
-                <div className="flex flex-col gap-6 overflow-y-auto custom-scrollbar pb-6 pr-1">
-                  {response.data?.is_error || (response.data?.warnings && response.data.warnings.length > 0) ? (
-                    <WarningsBanner 
-                      warnings={response.data?.warnings || []} 
-                      isError={response.data?.is_error || false} 
-                      errorMessage={response.data?.error_message || ""} 
-                    />
-                  ) : null}
-
-                  <ConfidenceScore 
-                    score={response.data?.confidence_score || 0} 
-                    reasoning={response.data?.confidence_reason || ""} 
-                    isLoading={isLoading}
-                  />
-
-                  <InsightsPanel 
-                    insight={response.data?.insight || ""} 
-                    isLoading={isLoading}
-                  />
-                </div>
-
-              </div>
-            )}
+            {/* Input affixed at the bottom */}
+            <div className="shrink-0 mt-2">
+              <QueryInput onSubmit={handleQuery} isLoading={isLoading} />
+            </div>
           </div>
         </main>
       </div>

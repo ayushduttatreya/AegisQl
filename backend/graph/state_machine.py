@@ -90,6 +90,7 @@ class PipelineContext:
 
     # Observability
     logs: list[LogEntry] = field(default_factory=list)
+    trace: list[dict] = field(default_factory=list)
     start_time: float = 0.0
 
     def log(self, message: str) -> None:
@@ -101,6 +102,13 @@ class PipelineContext:
         )
         self.logs.append(entry)
         logger.info("[%s] %s", self.state.value, message)
+
+    def append_trace(self, step: str, status: str, message: str = "") -> None:
+        """Add structured trace point."""
+        t = {"step": step, "status": status}
+        if message:
+            t["message"] = message
+        self.trace.append(t)
 
 
 class StateMachine:
@@ -190,6 +198,7 @@ class StateMachine:
             sql = self._llm.generate(system_prompt, user_prompt)
             ctx.generated_sql = sql
             ctx.log(f"SQL generated: {sql[:200]}")
+            ctx.append_trace("GENERATE_SQL", "success", "SQL query generated")
 
             return PipelineState.VALIDATE_SQL
 
@@ -197,6 +206,7 @@ class StateMachine:
             ctx.is_error = True
             ctx.error_message = f"Failed to generate SQL: {e}"
             ctx.log(ctx.error_message)
+            ctx.append_trace("GENERATE_SQL", "failed", ctx.error_message)
             return PipelineState.FINAL_RESPONSE
 
     def _handle_validate_sql(self, ctx: PipelineContext) -> PipelineState:
@@ -216,6 +226,10 @@ class StateMachine:
             ctx.validated_sql = result.modified_sql or sql_to_validate
             ctx.validation_errors = []
             ctx.log("Validation passed")
+            if result.modified_sql and result.modified_sql != sql_to_validate:
+                ctx.append_trace("VALIDATE_SQL", "fixed", "Added constraints (LIMIT)")
+            else:
+                ctx.append_trace("VALIDATE_SQL", "success")
             return PipelineState.EXECUTE_SQL
         else:
             ctx.validation_errors = result.errors
@@ -231,6 +245,7 @@ class StateMachine:
                     f"Errors: {'; '.join(result.errors)}"
                 )
                 ctx.log("Validation failed without retry due to schema mismatch.")
+                ctx.append_trace("VALIDATE_SQL", "failed", "Schema mismatch detected")
                 return PipelineState.FINAL_RESPONSE
 
             if ctx.validation_retries < ctx.max_retries:
@@ -283,6 +298,7 @@ class StateMachine:
 
         if result.success:
             ctx.log(f"Execution successful: {result.row_count} rows")
+            ctx.append_trace("EXECUTE_SQL", "success")
             return PipelineState.VERIFY_RESULTS
         else:
             ctx.execution_error = result.error
@@ -298,6 +314,7 @@ class StateMachine:
                     f"Error: {result.error}"
                 )
                 ctx.log(ctx.error_message)
+                ctx.append_trace("EXECUTE_SQL", "failed", result.error)
                 return PipelineState.FINAL_RESPONSE
 
     def _handle_verify_results(self, ctx: PipelineContext) -> PipelineState:
@@ -336,6 +353,9 @@ class StateMachine:
             ctx.warnings.append(
                 "Results may be unreliable — verification checks failed after maximum retries."
             )
+            ctx.append_trace("VERIFY_RESULTS", "failed", "Sanity checks failed")
+        else:
+            ctx.append_trace("VERIFY_RESULTS", "success")
 
         return PipelineState.GENERATE_INSIGHTS
 
@@ -357,6 +377,7 @@ class StateMachine:
             row_count=exec_result.row_count,
         )
         ctx.log("Insights generated")
+        ctx.append_trace("GENERATE_INSIGHTS", "success")
 
         return PipelineState.COMPUTE_CONFIDENCE
 

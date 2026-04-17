@@ -15,6 +15,21 @@ from backend.memory.manager import MemoryManager
 from backend.intent.classifier import classify_intent
 from backend.intent.handlers import handle_casual, handle_meta
 
+def should_use_memory(query: str) -> bool:
+    q = query.lower()
+
+    # DO NOT use memory for:
+    if len(q.strip()) < 5:
+        return False
+
+    if any(x in q for x in ["hi", "hello", "hey", "yo"]):
+        return False
+
+    if any(x in q for x in ["table", "schema", "database", "foreign key"]):
+        return False
+
+    return True
+
 logger = logging.getLogger("aegisql.api")
 
 router = APIRouter(prefix="/api", tags=["aegisql"])
@@ -101,6 +116,8 @@ class RoutedQueryResponse(BaseModel):
     type: str
     message: str
     data: dict | QueryResponse | None = None
+    trace: list[dict] = []
+    warnings: list[str] = []
 
 
 class SchemaColumnResponse(BaseModel):
@@ -146,8 +163,22 @@ async def process_query(request: QueryRequest):
     """Process a natural language query through the full AegisQL pipeline."""
     logger.info("Received query: %s", request.query[:100])
 
+    if not request.query or not request.query.strip():
+         return {
+            "type": "casual",
+            "message": "I didn't understand that. Try asking about your data.",
+            "data": None,
+            "warnings": [],
+            "trace": []
+        }
+
     try:
         intent = classify_intent(request.query)
+        use_memory = should_use_memory(request.query)
+        
+        print("QUERY:", request.query)
+        print("INTENT:", intent)
+        print("USING MEMORY:", use_memory)
 
         if intent == "casual":
             return handle_casual(request.query)
@@ -155,7 +186,8 @@ async def process_query(request: QueryRequest):
         if intent == "meta":
             return handle_meta(request.query)
 
-        # else -> data (flow below)
+        assert intent == "data"
+        # ONLY this goes to pipeline
         machine = _get_machine()
         memory = _get_memory()
 
@@ -171,7 +203,7 @@ async def process_query(request: QueryRequest):
 
         # Build context from session history
         memory_context = ""
-        if session_id and memory.is_available:
+        if session_id and memory.is_available and use_memory:
             memory_context = memory.get_context_prompt_block(session_id)
             if memory_context:
                 logger.info("Session %s: injecting context (%d chars)", session_id, len(memory_context))
@@ -183,8 +215,8 @@ async def process_query(request: QueryRequest):
             memory_context=memory_context,
         )
 
-        # Store interaction in session (regardless of success — for context)
-        if session_id and memory.is_available:
+        # Store interaction in session (only if using memory)
+        if session_id and memory.is_available and use_memory:
             memory.append_interaction(
                 session_id=session_id,
                 user_query=request.query,
@@ -243,7 +275,8 @@ async def process_query(request: QueryRequest):
         return RoutedQueryResponse(
             type="data",
             message="Query processed successfully." if not ctx.is_error else "Pipeline execution failed.",
-            data=query_res
+            data=query_res,
+            trace=ctx.trace
         )
 
     except Exception as e:

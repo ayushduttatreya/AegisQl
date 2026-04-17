@@ -44,6 +44,16 @@ export interface RoutedQueryResponse {
   type: "casual" | "meta" | "data";
   message: string;
   data?: any; // QueryResponse if type==="data", { tables: string[] } if type==="meta", empty if "casual"
+  trace?: { step: string; status: string; message?: string }[];
+  warnings?: string[];
+}
+
+export interface ChatMessage {
+  id: string;
+  role: "user" | "ai";
+  text: string;
+  status: "loading" | "done" | "error";
+  responsePayload?: RoutedQueryResponse;
 }
 
 export interface SchemaColumn {
