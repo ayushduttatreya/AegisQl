@@ -21,6 +21,7 @@ def generate_insight(
     columns: list[str],
     rows: list[list],
     row_count: int,
+    analysis_context: str = "",
 ) -> str:
     """Generate a professional data insight from query results.
 
@@ -38,6 +39,7 @@ def generate_insight(
             columns=columns,
             rows=rows,
             row_count=row_count,
+            analysis_context=analysis_context,
         )
 
         insight = llm.generate(system_prompt, user_prompt)

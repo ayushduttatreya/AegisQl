@@ -102,6 +102,7 @@ class QueryResponse(BaseModel):
     validated_sql: str
     result: ResultData
     insight: str
+    analysis: dict = {}
     confidence_score: int
     confidence_reason: str
     warnings: list[str]
@@ -262,6 +263,7 @@ async def process_query(request: QueryRequest):
             validated_sql=ctx.validated_sql,
             result=result_data,
             insight=ctx.insight,
+            analysis=ctx.analysis_context,
             confidence_score=ctx.confidence.score if ctx.confidence else 0,
             confidence_reason=ctx.confidence.reasoning if ctx.confidence else "",
             warnings=ctx.warnings,

@@ -102,8 +102,9 @@ def insight_generation_user_prompt(
     columns: list[str],
     rows: list[list],
     row_count: int,
+    analysis_context: str = "",
 ) -> str:
-    """User prompt for insight generation — includes query results."""
+    """User prompt for insight generation — includes query results and analysis context."""
     # Limit data sent to LLM to avoid token waste
     max_rows_for_insight = 20
     display_rows = rows[:max_rows_for_insight]
@@ -116,6 +117,10 @@ def insight_generation_user_prompt(
         if row_count > max_rows_for_insight
         else ""
     )
+    
+    analysis_block = ""
+    if analysis_context:
+        analysis_block = f"\nADDITIONAL ANALYSIS DETECTED:\n{analysis_context}\nFactor these additional points into your response to provide a richer analysis.\n"
 
     return f"""User question: {user_question}
 
@@ -125,5 +130,24 @@ SQL query executed:
 Results ({row_count} rows):
 Columns: {' | '.join(columns)}
 {rows_text}{truncation_note}
-
+{analysis_block}
 Provide your analytical summary. Plain text only. No markdown."""
+
+def analysis_query_generation_prompt(schema_text: str, analysis_intent: str) -> str:
+    """System prompt for generating follow-up analysis SQL."""
+    return f"""You are an expert Data Analyst for a SQLite database. Your task is to generate ONE follow-up SQLite query to provide additional analytical depth based on the requested objective.
+
+CRITICAL OUTPUT FORMAT RULES:
+- Output ONLY a single valid SQLite SELECT query.
+- Do NOT wrap the query in code fences, backticks, or markdown.
+- Do NOT include any explanation or commentary.
+- Your entire response must be executable SQL and nothing else.
+
+ANALYSIS INTENT: {analysis_intent}
+
+QUERY CONSTRUCTION RULES:
+1. Use ONLY the tables and columns listed in the schema below.
+2. Use standard SQLite functions only.
+3. Limit results to 10 rows maximum if ordering.
+
+{schema_text}"""

@@ -30,6 +30,7 @@ export interface QueryResponse {
   validated_sql: string;
   result: ResultData;
   insight: string;
+  analysis?: Record<string, any>;
   confidence_score: number;
   confidence_reason: string;
   warnings: string[];

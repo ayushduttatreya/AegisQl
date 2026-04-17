@@ -23,6 +23,7 @@ from backend.execution.executor import execute_query, ExecutionResult
 from backend.verification.verifier import verify_results, VerificationResult
 from backend.insights.engine import generate_insight
 from backend.confidence.scorer import compute_confidence, is_low_confidence, ConfidenceResult
+from backend.analysis.engine import analyze, generate_analysis_queries
 
 logger = logging.getLogger("aegisql.graph")
 
@@ -34,6 +35,7 @@ class PipelineState(str, Enum):
     FIX_SQL = "FIX_SQL"
     EXECUTE_SQL = "EXECUTE_SQL"
     VERIFY_RESULTS = "VERIFY_RESULTS"
+    ANALYZE_DATA = "ANALYZE_DATA"
     GENERATE_INSIGHTS = "GENERATE_INSIGHTS"
     COMPUTE_CONFIDENCE = "COMPUTE_CONFIDENCE"
     FINAL_RESPONSE = "FINAL_RESPONSE"
@@ -76,6 +78,7 @@ class PipelineContext:
 
     # Output
     insight: str = ""
+    analysis_context: dict = field(default_factory=dict)
     confidence: ConfidenceResult | None = None
     warnings: list[str] = field(default_factory=list)
 
@@ -158,6 +161,7 @@ class StateMachine:
             PipelineState.FIX_SQL: self._handle_fix_sql,
             PipelineState.EXECUTE_SQL: self._handle_execute_sql,
             PipelineState.VERIFY_RESULTS: self._handle_verify_results,
+            PipelineState.ANALYZE_DATA: self._handle_analyze_data,
             PipelineState.GENERATE_INSIGHTS: self._handle_generate_insights,
             PipelineState.COMPUTE_CONFIDENCE: self._handle_compute_confidence,
         }
@@ -357,6 +361,40 @@ class StateMachine:
         else:
             ctx.append_trace("VERIFY_RESULTS", "success")
 
+        return PipelineState.ANALYZE_DATA
+
+    def _handle_analyze_data(self, ctx: PipelineContext) -> PipelineState:
+        """Execute background queries via the Analysis Engine to deepen contextual insights."""
+        ctx.log("Starting multi-query data analysis...")
+        ctx.append_trace("ANALYSIS_GENERATION", "success")
+
+        strategies = analyze(ctx.user_query, self._llm, self._schema_text)
+        if not strategies:
+            ctx.log("No extra analysis strategies identified.")
+            return PipelineState.GENERATE_INSIGHTS
+
+        queries = generate_analysis_queries(strategies, self._llm, self._schema_text)
+        analysis_context = {}
+
+        for n in queries:
+            name = n["name"]
+            sql_to_execute = n["query"]
+            ctx.log(f"Analyzing {name} with query: {sql_to_execute[:100]}...")
+
+            val_result = validate_sql(sql_to_execute, self._schema, settings.max_rows)
+            if not val_result.valid:
+                ctx.log(f"Analysis validation failed for {name}, skipping. Errors: {val_result.errors}")
+                continue
+
+            exec_result = execute_query(val_result.modified_sql or sql_to_execute)
+            if exec_result.success:
+                analysis_context[name] = {"columns": exec_result.columns, "rows": exec_result.rows}
+                ctx.log(f"Analysis '{name}' complete: {exec_result.row_count} rows.")
+            else:
+                ctx.log(f"Analysis '{name}' execution failed, skipping. Error: {exec_result.error}")
+
+        ctx.analysis_context = analysis_context
+        ctx.append_trace("ANALYSIS_EXECUTION", "success")
         return PipelineState.GENERATE_INSIGHTS
 
     def _handle_generate_insights(self, ctx: PipelineContext) -> PipelineState:
@@ -368,6 +406,15 @@ class StateMachine:
             ctx.insight = "Unable to generate insights: no execution result."
             return PipelineState.COMPUTE_CONFIDENCE
 
+        analysis_text = ""
+        if ctx.analysis_context:
+            blocks = []
+            for name, data in ctx.analysis_context.items():
+                cols = " | ".join(data["columns"])
+                rows = "\n".join([" | ".join(str(v) for v in row) for row in data["rows"][:5]])
+                blocks.append(f"[{name.upper()}]\nColumns: {cols}\n{rows}")
+            analysis_text = "\n\n".join(blocks)
+
         ctx.insight = generate_insight(
             llm=self._llm,
             user_question=ctx.sanitized_query,
@@ -375,6 +422,7 @@ class StateMachine:
             columns=exec_result.columns,
             rows=exec_result.rows,
             row_count=exec_result.row_count,
+            analysis_context=analysis_text,
         )
         ctx.log("Insights generated")
         ctx.append_trace("GENERATE_INSIGHTS", "success")
